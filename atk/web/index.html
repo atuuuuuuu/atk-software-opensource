@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ATK mouse</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="bar">
+  <button class="logo" id="logo" type="button" title="ATK open source">atk<span>/os</span></button>
+  <div class="device">
+    <strong id="model">Looking for your mouse</strong>
+    <span id="meta"></span>
+  </div>
+  <div class="battery" id="battery" hidden>
+    <span class="cell"><span id="battery-fill"></span></span>
+    <span id="battery-text"></span>
+  </div>
+  <span class="state" id="state">offline</span>
+</header>
+
+<p class="notice" id="notice" role="status" hidden></p>
+
+<main class="layout">
+  <section class="viewer" aria-labelledby="viewer-title">
+    <h2 id="viewer-title" class="visually-hidden">Mouse viewer</h2>
+    <div class="pad" id="pad" tabindex="0" aria-label="Click, scroll and move here to test the mouse">
+      <canvas id="trace" aria-hidden="true"></canvas>
+      <svg id="mouse" viewBox="0 0 200 320" role="img" aria-label="Mouse diagram">
+        <defs>
+          <clipPath id="shell"><path d="M100 8C46 8 22 52 20 118 17 196 30 262 52 290c14 18 32 24 48 24s34-6 48-24c22-28 35-94 32-172C178 52 154 8 100 8Z"/></clipPath>
+        </defs>
+        <path class="body" d="M100 8C46 8 22 52 20 118 17 196 30 262 52 290c14 18 32 24 48 24s34-6 48-24c22-28 35-94 32-172C178 52 154 8 100 8Z"/>
+        <g clip-path="url(#shell)">
+          <path class="btn" id="b0" d="M0 0H96V126H0Z"/>
+          <path class="btn" id="b2" d="M104 0H200V126H104Z"/>
+        </g>
+        <rect class="btn wheel" id="b1" x="91" y="34" width="18" height="44" rx="9"/>
+        <g id="wheel-ticks" clip-path="url(#shell)"><path class="tick" d="M93 46H107M93 56H107M93 66H107"/></g>
+        <rect class="btn side" id="b4" x="12" y="138" width="10" height="34" rx="4"/>
+        <rect class="btn side" id="b3" x="12" y="178" width="10" height="34" rx="4"/>
+        <circle class="sensor" cx="100" cy="190" r="7"/>
+        <text class="dpi-led" id="mouse-dpi" x="100" y="112" text-anchor="middle">—</text>
+      </svg>
+      <dl class="readout">
+        <div><dt>Speed</dt><dd id="speed">0</dd></div>
+        <div><dt>Wheel</dt><dd id="wheel">0</dd></div>
+        <div><dt>Clicks</dt><dd id="clicks">0</dd></div>
+      </dl>
+    </div>
+    <p class="hint">Click, scroll and move over the mouse to test every button. Back and forward are caught here so the page stays put.</p>
+  </section>
+
+  <section class="controls" aria-labelledby="dpi-title">
+    <div class="section-head">
+      <h2 id="dpi-title">DPI</h2>
+      <span class="range" id="dpi-range"></span>
+    </div>
+    <ol class="ladder" id="ladder"></ol>
+    <button class="ghost" type="button" id="add-stage" disabled>Add stage</button>
+
+    <h2 class="sub">Polling rate</h2>
+    <div class="segmented" id="rates" role="radiogroup" aria-label="Polling rate"></div>
+
+    <div class="apply">
+      <span id="changes">No changes</span>
+      <button type="button" class="ghost" id="revert" disabled>Revert</button>
+      <button type="button" class="primary" id="save" disabled>Save to mouse</button>
+    </div>
+  </section>
+</main>
+
+<section class="tools" aria-labelledby="tools-title">
+  <h2 id="tools-title">Test bench</h2>
+  <div class="tabs" role="tablist">
+    <button role="tab" aria-selected="true" aria-controls="t-rate" id="tab-rate">Polling rate</button>
+    <button role="tab" aria-selected="false" aria-controls="t-click" id="tab-click">Clicks</button>
+    <button role="tab" aria-selected="false" aria-controls="t-dpi" id="tab-dpi">True DPI</button>
+    <button role="tab" aria-selected="false" aria-controls="t-draw" id="tab-draw">Sketch</button>
+    <button role="tab" aria-selected="false" aria-controls="t-backup" id="tab-backup">Backup</button>
+  </div>
+
+  <div class="panel" role="tabpanel" id="t-rate" aria-labelledby="tab-rate">
+    <p>Move the mouse fast in circles over the box. The browser counts raw pointer events, so this is the rate your computer really receives.</p>
+    <div class="meter-row">
+      <div class="target" id="rate-target">Move here</div>
+      <div><span class="big" id="rate-now">0</span> Hz now<br><span id="rate-peak">peak 0 Hz</span></div>
+    </div>
+  </div>
+
+  <div class="panel" role="tabpanel" id="t-click" aria-labelledby="tab-click" hidden>
+    <p>Click the box as fast as you can for 5 seconds. Two clicks closer than 30 ms usually means switch chatter, and they are flagged.</p>
+    <div class="meter-row">
+      <button type="button" class="target" id="click-target">Start clicking</button>
+      <div><span class="big" id="cps">0</span> clicks per second<br><span id="chatter">No chatter seen</span></div>
+    </div>
+  </div>
+
+  <div class="panel" role="tabpanel" id="t-dpi" aria-labelledby="tab-dpi" hidden>
+    <p>Measures the real DPI of the active stage. Put a ruler on your desk, click Start, move the mouse exactly the distance below in a straight line to the right, then click again.</p>
+    <div class="meter-row">
+      <label>Distance <input type="number" id="dpi-distance" value="10" min="1" max="100" step="0.5"> cm</label>
+      <button type="button" class="primary" id="dpi-start">Start</button>
+      <div><span class="big" id="dpi-result">—</span> measured DPI<br><span id="dpi-counts">0 counts</span></div>
+    </div>
+  </div>
+
+  <div class="panel" role="tabpanel" id="t-draw" aria-labelledby="tab-draw" hidden>
+    <p>Draw with the left button and watch for jitter or angle snapping. Right-click clears.</p>
+    <canvas id="sketch" class="sketch" aria-label="Sketch area"></canvas>
+  </div>
+
+  <div class="panel" role="tabpanel" id="t-backup" aria-labelledby="tab-backup" hidden>
+    <p>A backup holds polling rate, DPI stages and DPI colors. The app also saves one to ~/.atk-mouse/backups before its first change each session.</p>
+    <div class="meter-row">
+      <button type="button" class="primary" id="backup">Download backup</button>
+      <label class="ghost file">Restore from file<input type="file" id="restore" accept="application/json"></label>
+    </div>
+  </div>
+</section>
+
+<dialog id="log-dialog" aria-labelledby="log-title">
+  <h2 id="log-title">Packet log</h2>
+  <p>Every HID report sent to and received from the dongle, newest last.</p>
+  <pre id="log"></pre>
+  <form method="dialog"><button class="primary">Close</button></form>
+</dialog>
+
+<script src="/app.js" type="module"></script>
+</body>
+</html>

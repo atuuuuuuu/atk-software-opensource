@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "atk-software-opensource"
+version = "0.1.0"
+description = "Open source configuration app for ATK mice on the 8K dongle"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = ["hidapi>=0.14"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+atk = "atk.cli:main"
+
+[tool.setuptools]
+packages = ["atk"]
+
+[tool.setuptools.package-data]
+atk = ["web/*"]
