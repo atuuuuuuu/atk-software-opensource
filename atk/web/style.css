@@ -30,11 +30,11 @@ button, input { font: inherit; color: inherit; }
 .battery { display: flex; align-items: center; gap: 8px; font-size: 0.875rem; }
 .cell { width: 34px; height: 14px; border: 2px solid var(--ink); border-radius: 4px; padding: 1px; }
 .cell span { display: block; height: 100%; background: var(--phosphor); border-radius: 1px; }
-.state { font-size: 0.875rem; padding: 2px 10px; border-radius: 99px; background: var(--line); }
+.state { font-size: 0.875rem; padding: 4px 12px; border-radius: 99px; background: var(--line); }
 .state.awake { background: var(--phosphor); color: #fff; }
 .state.asleep { background: #e8c547; }
-.notice { margin: 16px 0 0; padding: 10px 14px; border-left: 4px solid var(--cobalt); background: var(--panel); }
-.notice.error { border-color: var(--warn); }
+.notice { margin: 16px 0 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); }
+.notice.error { border-color: var(--warn); color: var(--warn); }
 
 .layout { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(320px, 1fr); gap: clamp(20px, 4vw, 56px); margin-top: 28px; }
 @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
@@ -71,7 +71,7 @@ button, input { font: inherit; color: inherit; }
 .dpi-inputs input:focus-visible { outline-offset: 4px; }
 .dpi-inputs .y { font-size: 1.1rem; width: 6ch; color: var(--ink-soft); }
 .stage .row-actions { display: flex; gap: 4px; }
-.icon-btn { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 2px 8px; font-size: 0.8125rem; cursor: pointer; }
+.icon-btn { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 4px 10px; font-size: 0.8125rem; cursor: pointer; }
 .icon-btn[aria-pressed=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
 .activate { border: 0; background: none; cursor: pointer; font-size: 0.875rem; color: var(--ink-soft); }
 .stage.active .activate { color: var(--cobalt); font-weight: 700; }
