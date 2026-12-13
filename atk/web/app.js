@@ -1,17 +1,20 @@
+import { extraOptions } from "./core.js";
+import { FakeDongle } from "./demo.js";
+import { Asleep, Mouse, WebHidTransport } from "./mouse.js";
+
 const $ = (id) => document.getElementById(id);
+const spec = await (await fetch("atk.json")).json();
 
-// ---------- API ----------
+let mouse = null;
+let info = null;
+let saved = null; // { settings, extras } on the mouse
+let draft = null;
+let busy = false;
+let party = false;
+const splitRows = new Set();
 
-async function api(path, { method = "GET", body } = {}) {
-  const res = await fetch(path, {
-    method,
-    headers: body === undefined ? {} : { "Content-Type": "application/json", "X-ATK": "1" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({ error: `Server answered ${res.status}` }));
-  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status });
-  return data;
-}
+const clone = (x) => structuredClone(x);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 function notify(text, isError = false) {
   const n = $("notice");
@@ -20,136 +23,204 @@ function notify(text, isError = false) {
   n.classList.toggle("error", isError);
 }
 
-// ---------- device state ----------
+function setState(s) {
+  $("state").textContent = s;
+  $("state").className = `state ${s}`;
+}
 
-let status = null; // last /api/status
-let saved = null; // settings on the mouse
-let draft = null; // settings being edited
-let busy = false;
+// ---------- connection ----------
 
-const clone = (s) => JSON.parse(JSON.stringify(s));
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+async function attach(transport, demo = false) {
+  mouse = new Mouse(spec, transport);
+  mouse.demo = demo;
+  info = null;
+  saved = draft = null;
+  $("connect").hidden = true;
+  await refresh();
+}
+
+$("connect").addEventListener("click", async () => {
+  if (!("hid" in navigator)) return startDemo();
+  try {
+    const t = await WebHidTransport.request(spec);
+    if (t) await attach(t);
+  } catch (e) { notify(e.message, true); }
+});
+
+function startDemo() {
+  notify("Demo mode: a simulated ATK F1 Ultimate. Nothing is sent to real hardware.");
+  attach(new FakeDongle(), true);
+}
+
+if ("hid" in navigator) {
+  navigator.hid.addEventListener("disconnect", (e) => {
+    if (mouse?.t.device === e.device) {
+      mouse = null; info = null; saved = draft = null;
+      setState("offline");
+      $("connect").hidden = false;
+      $("settings").inert = true;
+      notify("The dongle was unplugged.");
+    }
+  });
+  const t = await WebHidTransport.reconnect(spec).catch(() => null);
+  if (t) await attach(t);
+} else {
+  $("connect").textContent = "Try the demo";
+  notify("This browser cannot talk to USB devices. Use Chrome or Edge, or the Mac app. You can still try the demo.");
+}
+if (new URLSearchParams(location.search).has("demo") && !mouse) startDemo();
 
 async function refresh() {
-  if (busy) return;
+  if (!mouse || busy) return;
   try {
-    status = await api("/api/status");
-    const { info, awake, battery, settings } = status;
+    const awake = await mouse.isAwake();
     setState(awake ? "awake" : "asleep");
-    if (!info) {
-      $("model").textContent = "ATK mouse";
+    if (!awake) {
+      if (!info) $("model").textContent = "ATK mouse";
       notify("The mouse is asleep. Move it to wake it up.");
       return;
     }
-    $("model").textContent = info.model;
-    $("meta").textContent = `${info.sensor} sensor, firmware ${info.firmware}, ${info.dongle}` +
-      (info.writable ? "" : ". Read-only: this model's DPI encoding is untested");
-    $("dpi-range").textContent = `${info.min_dpi.toLocaleString()} to ${info.max_dpi.toLocaleString()}`;
-    setState(awake ? "awake" : "asleep");
-    $("battery").hidden = battery == null;
-    if (battery != null) {
-      $("battery-fill").style.width = `${battery}%`;
-      $("battery-text").textContent = `${battery}%`;
-    }
-    if (settings && (!draft || same(draft, saved))) {
-      saved = settings;
-      draft = clone(settings);
+    if ($("notice").textContent.startsWith("The mouse is asleep")) notify("");
+    const fresh = await mouse.getInfo();
+    if (fresh !== info) { info = fresh; showInfo(); }
+    const battery = await mouse.battery();
+    $("battery").hidden = false;
+    $("battery-fill").style.width = `${battery}%`;
+    $("battery-text").textContent = `${battery}%`;
+    if (!draft || same(draft, saved)) {
+      saved = { settings: await mouse.settings(), extras: await mouse.extras() };
+      draft = clone(saved);
       render();
     }
-    if (!awake) notify("The mouse is asleep. Move it to wake it up.");
-    else if ($("notice").textContent.startsWith("The mouse is asleep")) notify("");
   } catch (e) {
-    setState("offline");
+    if (e instanceof Asleep) setState("asleep");
     notify(e.message, true);
   }
 }
+setInterval(refresh, 4000);
 
-function setState(s) {
-  const el = $("state");
-  el.textContent = s;
-  el.className = `state ${s}`;
+function showInfo() {
+  $("model").textContent = info.model + (mouse.demo ? " (demo)" : "");
+  $("meta").textContent = `${info.sensor} sensor, firmware ${info.firmware}` +
+    (info.writable ? "" : ". Read-only: this model's DPI encoding is untested");
+  $("dpi-range").textContent = info.maxDpi ? `${info.minDpi.toLocaleString()} to ${info.maxDpi.toLocaleString()}` : "";
+  $("settings").inert = !info.writable;
+  showProduct();
 }
 
-// ---------- DPI ladder ----------
+// ---------- product image ----------
+
+function showProduct() {
+  const box = $("product");
+  box.querySelector("img")?.remove();
+  $("fallback").toggleAttribute("hidden", false);
+  const skins = $("skins");
+  skins.replaceChildren();
+  skins.hidden = true;
+  if (!info.images) return;
+  const names = Object.keys(info.images);
+  const pick = (name) => {
+    box.querySelector("img")?.remove();
+    const img = Object.assign(document.createElement("img"), { alt: `${info.model}, ${name.toLowerCase()}`, referrerPolicy: "no-referrer", decoding: "async" });
+    img.addEventListener("load", () => { $("fallback").toggleAttribute("hidden", true); });
+    img.addEventListener("error", () => { img.remove(); $("fallback").toggleAttribute("hidden", false); }); // ATK moved the file: keep the drawing
+    img.src = info.images[name];
+    box.prepend(img);
+    for (const b of skins.children) b.setAttribute("aria-checked", String(b.dataset.name === name));
+    localStorage.setItem("atk-skin", name);
+  };
+  for (const name of names) {
+    const b = button("", "", () => pick(name));
+    b.dataset.name = name;
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-label", name);
+    b.style.background = name === "White" ? "#f4f4f4" : "#111";
+    skins.append(b);
+  }
+  skins.hidden = names.length < 2;
+  pick(names.includes(localStorage.getItem("atk-skin")) ? localStorage.getItem("atk-skin") : names[0]);
+}
+
+// ---------- settings ----------
 
 function render() {
   if (!draft) return;
-  const writable = status?.info.writable;
-  const max = status?.info.max_dpi || 1;
+  const s = draft.settings;
   const ladder = $("ladder");
   ladder.replaceChildren();
-  draft.stages.forEach(([x, y], i) => {
+  const logMin = Math.log(info.minDpi || 50), logMax = Math.log(info.maxDpi || 26000);
+
+  s.stages.forEach(([x, y], i) => {
     const li = document.createElement("li");
-    li.className = "stage" + (i === draft.active_stage ? " active" : "");
+    li.className = "stage" + (i === s.activeStage ? " active" : "");
     const split = x !== y || splitRows.has(i);
 
-    const color = Object.assign(document.createElement("input"), { type: "color", value: draft.colors[i] || "#ffffff" });
-    color.setAttribute("aria-label", `Stage ${i + 1} light color`);
-    color.addEventListener("input", () => { draft.colors[i] = color.value; changed(); renderMouseDpi(); });
+    if (info.dpiLed) {
+      const color = Object.assign(document.createElement("input"), { type: "color", className: "dot", value: s.colors[i] || "#ffffff" });
+      color.setAttribute("aria-label", `Stage ${i + 1} light color`);
+      color.addEventListener("input", () => { s.colors[i] = color.value; changed(); renderChip(); });
+      li.append(color);
+    } else {
+      li.append(Object.assign(document.createElement("span"), { className: "num", textContent: i + 1 }));
+    }
 
     const inputs = document.createElement("div");
     inputs.className = "dpi-inputs";
-    const xIn = dpiInput(x, `Stage ${i + 1} DPI${split ? " X" : ""}`, (v) => {
-      draft.stages[i] = split ? [v, draft.stages[i][1]] : [v, v];
-    });
-    inputs.append(xIn);
+    inputs.append(dpiInput(x, `Stage ${i + 1} DPI${split ? " X" : ""}`, (v) => { s.stages[i] = split ? [v, s.stages[i][1]] : [v, v]; }));
     if (split) {
-      inputs.append(dpiInput(y, `Stage ${i + 1} DPI Y`, (v) => { draft.stages[i] = [draft.stages[i][0], v]; }, "y"));
+      inputs.append(Object.assign(document.createElement("small"), { textContent: "Y" }));
+      inputs.append(dpiInput(y, `Stage ${i + 1} DPI Y`, (v) => { s.stages[i] = [s.stages[i][0], v]; }, "y"));
     }
 
-    const actions = document.createElement("div");
-    actions.className = "row-actions";
+    // Log-scale slider: equal travel per doubling.
+    const slider = Object.assign(document.createElement("input"), { type: "range", min: 0, max: 1000, value: Math.round(((Math.log(x) - logMin) / (logMax - logMin)) * 1000) });
+    slider.setAttribute("aria-label", `Stage ${i + 1} DPI slider`);
+    slider.addEventListener("input", () => {
+      const dpi = mouse.sensor.snap(Math.exp(logMin + (slider.value / 1000) * (logMax - logMin)));
+      s.stages[i] = split ? [dpi, s.stages[i][1]] : [dpi, dpi];
+      inputs.querySelector("input").value = dpi;
+      if (i === s.activeStage) renderChip();
+      changed();
+    });
+    slider.addEventListener("change", render);
+
+    const act = button(i === s.activeStage ? "Active" : "Use", "activate", () => { s.activeStage = i; render(); });
+    const tools = document.createElement("div");
+    tools.className = "row-tools";
     const xy = button("X/Y", "icon-btn", () => {
-      if (split) { draft.stages[i] = [x, x]; splitRows.delete(i); } else splitRows.add(i);
+      if (split) { s.stages[i] = [x, x]; splitRows.delete(i); } else splitRows.add(i);
       render();
     });
     xy.setAttribute("aria-pressed", String(split));
     xy.title = "Separate X and Y DPI";
     const del = button("Remove", "icon-btn", () => {
-      draft.stages.splice(i, 1);
-      draft.colors.splice(i, 1);
-      splitRows.clear();
-      draft.active_stage = Math.min(draft.active_stage, draft.stages.length - 1);
-      render(); changed();
+      s.stages.splice(i, 1); s.colors.splice(i, 1); splitRows.clear();
+      s.activeStage = Math.min(s.activeStage, s.stages.length - 1);
+      render();
     });
-    del.disabled = draft.stages.length <= 1;
-    actions.append(xy, del);
+    del.disabled = s.stages.length <= 1;
+    tools.append(xy, del);
 
-    const act = button(i === draft.active_stage ? "Active" : "Use", "activate", () => {
-      draft.active_stage = i; render(); changed();
-    });
-
-    const fill = document.createElement("span");
-    fill.className = "bar-fill";
-    fill.style.width = `${Math.max(2, (Math.log(Math.max(x, y)) / Math.log(max)) * 100)}%`;
-    li.style.setProperty("--stage-color", draft.colors[i] || "#2b47f0");
-
-    li.append(color, inputs, act, actions, fill);
-    for (const el of li.querySelectorAll("input, button")) el.disabled ||= !writable;
+    li.append(inputs, act, slider, tools);
     ladder.append(li);
   });
-  $("add-stage").disabled = !writable || draft.stages.length >= (status?.max_stages || 8);
-  renderRates(writable);
-  renderMouseDpi();
+  $("add-stage").disabled = s.stages.length >= 8;
+  renderRates();
+  renderExtras();
+  renderChip();
   changed();
 }
 
-const splitRows = new Set();
-
 function dpiInput(value, label, set, cls = "") {
-  const el = Object.assign(document.createElement("input"), { type: "number", value, className: cls, step: 10 });
-  el.min = status?.info.min_dpi;
-  el.max = status?.info.max_dpi;
+  const el = Object.assign(document.createElement("input"), { type: "number", value, className: cls, min: info.minDpi, max: info.maxDpi, step: 10 });
   el.setAttribute("aria-label", label);
-  el.addEventListener("change", async () => {
+  el.addEventListener("change", () => {
     const want = Math.round(Number(el.value));
     if (!Number.isFinite(want) || want <= 0) { el.value = value; return; }
-    try {
-      const { dpi } = await api(`/api/snap?dpi=${want}`);
-      if (dpi !== want) notify(`${want.toLocaleString()} DPI is not storable on this sensor, using ${dpi.toLocaleString()}.`);
-      set(dpi);
-      render();
-    } catch (e) { notify(e.message, true); el.value = value; }
+    const dpi = mouse.sensor.snap(want);
+    if (dpi !== want) notify(`${want.toLocaleString()} DPI is not storable on this sensor, using ${dpi.toLocaleString()}.`);
+    set(dpi);
+    render();
   });
   return el;
 }
@@ -160,47 +231,82 @@ function button(text, className, onClick) {
   return b;
 }
 
-function renderRates(writable) {
+function renderRates() {
   const box = $("rates");
   box.replaceChildren();
-  for (const hz of status?.polling_rates || []) {
-    const b = button(hz >= 1000 ? `${hz / 1000}K` : String(hz), "", () => { draft.polling_rate = hz; render(); });
+  for (const hz of Object.keys(spec.polling_rates).map(Number).sort((a, b) => a - b)) {
+    const b = button(hz >= 1000 ? `${hz / 1000}K` : String(hz), "", () => { draft.settings.pollingRate = hz; render(); });
     b.setAttribute("role", "radio");
-    b.setAttribute("aria-checked", String(draft.polling_rate === hz));
+    b.setAttribute("aria-checked", String(draft.settings.pollingRate === hz));
     b.title = `${hz} Hz`;
-    b.disabled = !writable;
     box.append(b);
   }
 }
 
-function renderMouseDpi() {
-  const t = $("mouse-dpi");
-  if (!draft?.stages.length) return;
-  const [x] = draft.stages[draft.active_stage];
-  t.textContent = x.toLocaleString();
-  t.style.fill = draft.colors[draft.active_stage] || "#e4e7ec";
+function renderExtras() {
+  const box = $("extras");
+  box.replaceChildren();
+  for (const e of spec.extras) {
+    const value = draft.extras[e.key];
+    if (value === null || value === undefined) continue; // unreadable on this model
+    const row = document.createElement("label");
+    row.className = "extra";
+    const text = document.createElement("span");
+    text.textContent = e.label;
+    const options = extraOptions(spec, e.key, info.sensor);
+    let control;
+    if (e.kind === "toggle") {
+      control = Object.assign(document.createElement("input"), { type: "checkbox", className: "switch", checked: !!value });
+      control.setAttribute("role", "switch");
+      control.addEventListener("change", () => { draft.extras[e.key] = control.checked ? 1 : 0; changed(); });
+    } else {
+      control = document.createElement("select");
+      if (!options.some(([v]) => v === value)) {
+        // A factory value ATK HUB never offers (lift-off 8 on the F1 Ultimate): keep it, labelled honestly.
+        control.append(new Option(`Factory (${value})`, value));
+        text.append(Object.assign(document.createElement("span"), { className: "now", textContent: "Factory value; ATK HUB does not say what it means" }));
+      }
+      for (const [v, label] of options) control.append(new Option(label, v));
+      control.value = String(value);
+      control.addEventListener("change", () => { draft.extras[e.key] = Number(control.value); changed(); });
+    }
+    row.append(text, control);
+    box.append(row);
+  }
+}
+
+function renderChip() {
+  const s = draft?.settings;
+  if (!s?.stages.length) return;
+  const chip = $("dpi-chip");
+  const text = s.stages[s.activeStage][0].toLocaleString() + " DPI";
+  if (chip.textContent !== text) { chip.classList.remove("bump"); void chip.offsetWidth; chip.classList.add("bump"); }
+  chip.textContent = text;
+  chip.style.setProperty("--chip-color", info.dpiLed ? s.colors[s.activeStage] : "");
+}
+
+function countChanges() {
+  if (!draft || !saved) return 0;
+  const a = saved.settings, b = draft.settings;
+  let n = Number(a.pollingRate !== b.pollingRate) + Number(a.activeStage !== b.activeStage);
+  for (let i = 0; i < Math.max(a.stages.length, b.stages.length); i++) {
+    n += Number(!same(a.stages[i], b.stages[i]) || a.colors[i] !== b.colors[i]);
+  }
+  for (const k of Object.keys(saved.extras)) n += Number(saved.extras[k] !== draft.extras[k]);
+  return n;
 }
 
 function changed() {
-  const n = draft && saved ? countChanges(saved, draft) : 0;
+  const n = countChanges();
   $("changes").textContent = n ? `${n} unsaved change${n > 1 ? "s" : ""}` : "No changes";
   $("save").disabled = $("revert").disabled = !n || busy;
 }
 
-function countChanges(a, b) {
-  let n = Number(a.polling_rate !== b.polling_rate) + Number(a.active_stage !== b.active_stage);
-  const len = Math.max(a.stages.length, b.stages.length);
-  for (let i = 0; i < len; i++) {
-    n += Number(!same(a.stages[i], b.stages[i]) || a.colors[i] !== b.colors[i]);
-  }
-  return n;
-}
-
-$("add-stage").addEventListener("click", async () => {
-  const last = draft.stages.at(-1)[0];
-  const { dpi } = await api(`/api/snap?dpi=${last * 2}`);
-  draft.stages.push([dpi, dpi]);
-  draft.colors.push("#ffffff");
+$("add-stage").addEventListener("click", () => {
+  const s = draft.settings;
+  const dpi = mouse.sensor.snap(s.stages.at(-1)[0] * 2);
+  s.stages.push([dpi, dpi]);
+  s.colors.push("#ffffff");
   render();
 });
 
@@ -210,7 +316,10 @@ $("save").addEventListener("click", async () => {
   busy = true; changed();
   $("save").textContent = "Saving";
   try {
-    saved = await api("/api/settings", { method: "PUT", body: draft });
+    const changedExtras = Object.fromEntries(Object.entries(draft.extras).filter(([k, v]) => saved.extras[k] !== v));
+    const settings = await mouse.apply({ ...draft.settings, extras: changedExtras });
+    if (mouse.backup && !mouse.demo) localStorage.setItem(`atk-backup-${info.cid}-${info.mid}`, JSON.stringify(mouse.backup));
+    saved = { settings, extras: await mouse.extras() };
     draft = clone(saved);
     notify("Saved to the mouse and verified.");
   } catch (e) {
@@ -227,8 +336,7 @@ $("save").addEventListener("click", async () => {
 const pad = $("pad");
 const trace = $("trace");
 const tctx = trace.getContext("2d");
-let clicks = 0, wheel = 0, wheelOffset = 0, speed = 0;
-let pos = null, lastMove = performance.now();
+let clicks = 0, wheel = 0, speed = 0, pos = null, lastMove = performance.now();
 
 function sizeCanvas(c) {
   const r = c.getBoundingClientRect();
@@ -240,7 +348,7 @@ addEventListener("resize", () => { sizeCanvas(trace); sizeCanvas($("sketch")); }
 
 document.addEventListener("mousedown", (e) => {
   $(`b${e.button}`)?.classList.add("on");
-  clicks++; $("clicks").textContent = clicks;
+  $("clicks").textContent = ++clicks;
   if (pad.contains(e.target) && e.button > 0) e.preventDefault();
 });
 document.addEventListener("mouseup", (e) => {
@@ -249,29 +357,30 @@ document.addEventListener("mouseup", (e) => {
 });
 pad.addEventListener("auxclick", (e) => e.preventDefault());
 pad.addEventListener("contextmenu", (e) => e.preventDefault());
-addEventListener("blur", () => document.querySelectorAll("#mouse .on").forEach((el) => el.classList.remove("on")));
+addEventListener("blur", () => document.querySelectorAll(".zone.on").forEach((el) => el.classList.remove("on")));
 
+let wheelOffset = 0, wheelTimer = 0;
 pad.addEventListener("wheel", (e) => {
   e.preventDefault();
-  const ticks = Math.sign(e.deltaY);
-  wheel += ticks; wheelOffset = (wheelOffset + ticks * 5) % 10;
+  const tick = Math.sign(e.deltaY);
+  wheel += tick;
+  wheelOffset = (wheelOffset + tick * 3 + 6) % 6;
   $("wheel").textContent = wheel;
-  $("wheel-ticks").setAttribute("transform", `translate(0 ${wheelOffset})`);
+  $("wheel-ticks").style.transform = `translateY(${wheelOffset}px)`;
   $("b1").classList.add("on");
-  clearTimeout(pad._wt);
-  pad._wt = setTimeout(() => $("b1").classList.remove("on"), 120);
+  clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(() => $("b1").classList.remove("on"), 120);
 }, { passive: false });
 
 document.addEventListener("pointermove", (e) => {
   const now = performance.now();
-  const dist = Math.hypot(e.movementX, e.movementY);
-  speed = speed * 0.85 + (dist / Math.max(1, now - lastMove)) * 1000 * 0.15;
+  speed = speed * 0.85 + (Math.hypot(e.movementX, e.movementY) / Math.max(1, now - lastMove)) * 1000 * 0.15;
   lastMove = now;
   const r = trace.getBoundingClientRect();
   const p = { x: (e.clientX - r.left) * devicePixelRatio, y: (e.clientY - r.top) * devicePixelRatio };
   const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
   if (inside && pos) {
-    tctx.strokeStyle = party ? `hsl(${now / 4 % 360} 90% 60%)` : "#0e9f7e";
+    tctx.strokeStyle = party ? `hsl(${(now / 4) % 360} 90% 60%)` : getComputedStyle(document.documentElement).getPropertyValue("--live");
     tctx.lineWidth = 2 * devicePixelRatio;
     tctx.lineCap = "round";
     tctx.beginPath(); tctx.moveTo(pos.x, pos.y); tctx.lineTo(p.x, p.y); tctx.stroke();
@@ -280,8 +389,10 @@ document.addEventListener("pointermove", (e) => {
 });
 
 (function fade() {
-  tctx.fillStyle = "rgb(24 32 44 / 0.08)";
+  tctx.globalCompositeOperation = "destination-out";
+  tctx.fillStyle = "rgb(0 0 0 / 0.07)";
   tctx.fillRect(0, 0, trace.width, trace.height);
+  tctx.globalCompositeOperation = "source-over";
   speed *= 0.96;
   $("speed").textContent = Math.round(speed).toLocaleString();
   requestAnimationFrame(fade);
@@ -312,7 +423,7 @@ function select(tab) {
   const target = $("rate-target");
   let count = 0, peak = 0;
   const evt = "onpointerrawupdate" in window ? "pointerrawupdate" : "pointermove";
-  target.addEventListener(evt, (e) => { count += e.getCoalescedEvents ? Math.max(1, e.getCoalescedEvents().length) : 1; });
+  target.addEventListener(evt, (e) => { count += Math.max(1, e.getCoalescedEvents?.().length || 0); });
   setInterval(() => {
     const hz = count * 4; count = 0;
     peak = Math.max(peak, hz);
@@ -331,11 +442,7 @@ function select(tab) {
     const now = performance.now();
     if (!timer) {
       start = now; n = 0; chatter = 0; last = 0;
-      timer = setTimeout(() => {
-        timer = null;
-        target.textContent = "Start again";
-        $("cps").textContent = (n / 5).toFixed(1);
-      }, 5000);
+      timer = setTimeout(() => { timer = null; target.textContent = "Start again"; $("cps").textContent = (n / 5).toFixed(1); }, 5000);
     }
     if (last && now - last < 30) chatter++;
     last = now; n++;
@@ -356,7 +463,7 @@ function select(tab) {
     try {
       await btn.requestPointerLock({ unadjustedMovement: true });
     } catch {
-      await btn.requestPointerLock(); // unadjusted not supported: OS acceleration may skew the result
+      await btn.requestPointerLock();
       notify("Raw input is not available in this browser, so pointer acceleration can skew the result. Turn it off for an accurate reading.");
     }
   });
@@ -364,8 +471,7 @@ function select(tab) {
     measuring = document.pointerLockElement === btn;
     btn.textContent = measuring ? "Click to stop" : "Start";
     if (!measuring && counts) {
-      const inches = Number($("dpi-distance").value) / 2.54;
-      $("dpi-result").textContent = Math.round(Math.abs(counts) / inches).toLocaleString();
+      $("dpi-result").textContent = Math.round(Math.abs(counts) / (Number($("dpi-distance").value) / 2.54)).toLocaleString();
     }
   });
   document.addEventListener("mousemove", (e) => {
@@ -373,7 +479,6 @@ function select(tab) {
     counts += e.movementX;
     $("dpi-counts").textContent = `${Math.abs(counts).toLocaleString()} counts`;
   });
-  btn.addEventListener("mousedown", () => { if (measuring) document.exitPointerLock(); });
 }
 
 // ---------- sketch ----------
@@ -382,32 +487,31 @@ function select(tab) {
   const c = $("sketch");
   const ctx = c.getContext("2d");
   let last = null;
+  const at = (e) => { const r = c.getBoundingClientRect(); return { x: (e.clientX - r.left) * devicePixelRatio, y: (e.clientY - r.top) * devicePixelRatio }; };
   c.addEventListener("contextmenu", (e) => { e.preventDefault(); ctx.clearRect(0, 0, c.width, c.height); });
   c.addEventListener("pointerdown", (e) => { if (e.button === 0) { c.setPointerCapture(e.pointerId); last = at(e); } });
   c.addEventListener("pointerup", () => { last = null; });
   c.addEventListener("pointermove", (e) => {
     if (!last) return;
-    for (const ev of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) {
+    const css = getComputedStyle(document.documentElement);
+    for (const ev of e.getCoalescedEvents?.() || [e]) {
       const p = at(ev);
-      ctx.strokeStyle = party ? `hsl(${performance.now() / 4 % 360} 90% 50%)` : "#18202c";
+      ctx.strokeStyle = party ? `hsl(${(performance.now() / 4) % 360} 90% 50%)` : css.getPropertyValue("--ink");
       ctx.lineWidth = 2 * devicePixelRatio;
       ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke();
-      ctx.fillStyle = "#2b47f0";
-      ctx.fillRect(p.x - 1, p.y - 1, 2, 2); // one dot per report shows sample spacing
+      ctx.fillStyle = css.getPropertyValue("--accent");
+      ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3); // one dot per report shows sample spacing
       last = p;
     }
   });
-  function at(e) {
-    const r = c.getBoundingClientRect();
-    return { x: (e.clientX - r.left) * devicePixelRatio, y: (e.clientY - r.top) * devicePixelRatio };
-  }
 }
 
 // ---------- backup ----------
 
 $("backup").addEventListener("click", async () => {
+  if (!mouse) return notify("Connect the dongle first.", true);
   try {
-    const data = await api("/api/backup");
+    const data = await mouse.makeBackup();
     const a = Object.assign(document.createElement("a"), {
       href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" })),
       download: `atk-backup-${data.created.replaceAll(":", "")}.json`,
@@ -420,26 +524,27 @@ $("backup").addEventListener("click", async () => {
 $("restore").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   e.target.value = "";
-  if (!file) return;
+  if (!file || !mouse) return;
   try {
     const backup = JSON.parse(await file.text());
     if (!confirm(`Restore settings for ${backup.model} saved ${backup.created}?`)) return;
-    saved = await api("/api/restore", { method: "POST", body: backup });
+    busy = true;
+    const settings = await mouse.restore(backup);
+    saved = { settings, extras: await mouse.extras() };
     draft = clone(saved);
     render();
     notify("Backup restored and verified.");
-  } catch (err) { notify(err.message, true); }
+  } catch (err) { notify(err.message, true); } finally { busy = false; }
 });
 
 // ---------- hidden things ----------
 
-let party = false;
 {
   // Konami code: party mode. Visual only, nothing is sent to the mouse.
   const code = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "b", "a"];
   let i = 0;
   addEventListener("keydown", (e) => {
-    i = e.key === code[i] ? i + 1 : (e.key === code[0] ? 1 : 0);
+    i = e.key === code[i] ? i + 1 : e.key === code[0] ? 1 : 0;
     if (i === code.length) {
       i = 0;
       party = !party;
@@ -450,14 +555,9 @@ let party = false;
 }
 
 // Triple-click the logo: packet log.
-$("logo").addEventListener("click", async (e) => {
+$("logo").addEventListener("click", (e) => {
   if (e.detail !== 3) return;
-  try {
-    const log = await api("/api/log");
-    $("log").textContent = log.map((l) => `${new Date(l.t * 1000).toLocaleTimeString()}  ${l.dir === "out" ? ">" : "<"}  ${l.hex}`).join("\n") || "No packets yet.";
-    $("log-dialog").showModal();
-  } catch (err) { notify(err.message, true); }
+  const log = mouse?.log || [];
+  $("log").textContent = log.map((l) => `${new Date(l.t).toLocaleTimeString()}  ${l.dir === "out" ? ">" : "<"}  ${l.hex}`).join("\n") || "No packets yet.";
+  $("log-dialog").showModal();
 });
-
-refresh();
-setInterval(refresh, 4000);

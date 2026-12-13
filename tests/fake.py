@@ -12,11 +12,17 @@ DUMP = bytes.fromhex(
     "ff00ff57ff00ff57ff00"
     "ff57ff00ff57025380d5")
 
+# EEPROM 0xA0-0xC0 from the same mouse: debounce 4 ms, motion sync on, angle snapping on...
+DUMP_A0 = bytes.fromhex(
+    "01ff00ff0709460055045101540" "64f01540154005500550" "64f00550a4b0055015400"
+    .replace(" ", ""))
+
 
 class FakeDongle:
     def __init__(self, cid=2, mid=42, awake=True):
         self.eeprom = bytearray(0x200)
         self.eeprom[:len(DUMP)] = DUMP
+        self.eeprom[0xA0:0xA0 + len(DUMP_A0)] = DUMP_A0
         self.cid, self.mid, self.awake = cid, mid, awake
         self.sent: list[bytes] = []
         self._queue: list[bytes] = []

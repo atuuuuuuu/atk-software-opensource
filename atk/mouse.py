@@ -26,6 +26,7 @@ from typing import Iterable, Protocol
 from . import protocol as p
 from .devices import lookup
 from .dpi import DpiError, Sensor
+from .spec import EXTRAS, extra_options
 
 VENDOR_ID = 0x373B
 USAGE_PAGE = 0xFF02  # HID collection that carries report 0x08
@@ -216,6 +217,10 @@ class Mouse:
         return Settings(rates[rate_byte], stages, active,
                         [f"#{colors[i]:02x}{colors[i + 1]:02x}{colors[i + 2]:02x}" for i in range(0, size, 4)])
 
+    def extras(self) -> dict[str, int | None]:
+        """Extra settings (lift-off, debounce, motion sync...). None: unreadable value."""
+        return {k: p.checked_pairs(self.read(e["addr"], 2))[0] for k, e in EXTRAS.items()}
+
     @staticmethod
     def _pairs(data: bytes) -> list[int]:
         values = p.checked_pairs(data)
@@ -227,7 +232,8 @@ class Mouse:
 
     def apply(self, *, polling_rate: int | None = None,
               stages: Iterable[int | tuple[int, int]] | None = None,
-              active_stage: int | None = None, colors: Iterable[str] | None = None) -> Settings:
+              active_stage: int | None = None, colors: Iterable[str] | None = None,
+              extras: dict[str, int] | None = None) -> Settings:
         """Change any subset of settings. Validates everything, then writes only changed bytes."""
         with self._lock:
             self._check_model()
@@ -253,6 +259,13 @@ class Mouse:
             color_list = list(cur.colors if colors is None else colors)
             color_list += ["#ffffff"] * (len(new_stages) - len(color_list))
             color_bytes = b"".join(_color(c) for c in color_list[:len(new_stages)])
+            extra_writes = []
+            for key, value in (extras or {}).items():
+                if key not in EXTRAS:
+                    raise MouseError(f"Unknown setting {key!r}")
+                if value not in extra_options(key, self._info.sensor):
+                    raise MouseError(f"{EXTRAS[key]['label']} cannot be {value!r}")
+                extra_writes.append((EXTRAS[key]["addr"], bytes([value, p.check(value)])))
             count = len(new_stages)
             rate_block = bytes(b for v in (p.POLLING_RATES[rate], count, active) for b in (v, p.check(v)))
 
@@ -261,6 +274,8 @@ class Mouse:
             self._write(p.Addr.DPI_STAGES, stage_bytes)
             self._write(p.Addr.DPI_COLORS, color_bytes)
             self._write(p.Addr.REPORT_RATE, rate_block)
+            for addr, data in extra_writes:
+                self._write(addr, data)
             return self.settings()
 
     def set_polling_rate(self, hz: int) -> Settings:

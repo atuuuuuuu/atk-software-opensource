@@ -63,7 +63,7 @@ def test_never_writes_outside_whitelist(mouse, dongle):
     for w in dongle.writes():
         assert p.is_writable(w[2] << 8 | w[3], w[4])
     with pytest.raises(p.ProtocolError):
-        p.build(p.Cmd.SET_EEPROM, 0x0A, b"\x01\x54")  # lift-off is not whitelisted
+        p.build(p.Cmd.SET_EEPROM, 0x60, b"\x01\x54")  # button mapping is not whitelisted
     with pytest.raises(p.ProtocolError):
         p.build(0x09)  # factory reset is not an allowed command
 
@@ -178,3 +178,16 @@ def test_hid_read_never_blocks_forever(monkeypatch):
     t = HidTransport(b"path")
     assert t.read(0) is None
     assert calls == [1]  # hidapi blocks forever on 0
+
+
+def test_extras_read_real_values(mouse):
+    assert mouse.extras() == {"lift_off": 8, "debounce": 4, "motion_sync": 1, "angle_snapping": 1,
+                              "ripple_control": 1, "corded_mode": 0}
+
+
+def test_extras_write_and_validate(mouse, dongle):
+    mouse.apply(extras={"debounce": 8, "motion_sync": 0, "lift_off": 2})
+    assert mouse.extras()["debounce"] == 8 and mouse.extras()["motion_sync"] == 0
+    for bad in ({"debounce": 3}, {"motion_sync": 2}, {"lift_off": 3}, {"nope": 1}):  # 0.7 mm is PAW3950 only
+        with pytest.raises(MouseError):
+            mouse.apply(extras=bad)

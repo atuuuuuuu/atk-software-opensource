@@ -57,3 +57,9 @@ def test_rejects_unstorable_and_out_of_range():
 def test_bad_check_byte():
     with pytest.raises(DpiError, match="check byte"):
         ULTRA.decode(bytes.fromhex("27270008"))
+
+
+def test_shared_vectors():
+    from atk.spec import SPEC
+    for name, dpi, hexbytes in SPEC["dpi_vectors"]:
+        assert SENSORS[name].encode(dpi).hex() == hexbytes, (name, dpi)

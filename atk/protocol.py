@@ -13,6 +13,8 @@ byte equal to (0x55 - value) & 0xFF.
 from dataclasses import dataclass
 from enum import IntEnum
 
+from .spec import EXTRAS
+
 REPORT_ID = 0x08
 PACKET_LEN = 16
 MAX_DATA = 10
@@ -47,6 +49,7 @@ WRITABLE = (
     (Addr.REPORT_RATE, Addr.REPORT_RATE + 6),
     (Addr.DPI_STAGES, Addr.DPI_STAGES + MAX_STAGES * STAGE_SIZE),
     (Addr.DPI_COLORS, Addr.DPI_COLORS + MAX_STAGES * STAGE_SIZE),
+    *((e["addr"], e["addr"] + 2) for e in EXTRAS.values()),  # value + check byte
 )
 
 # Polling rate in Hz -> stored byte.
