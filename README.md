@@ -24,7 +24,7 @@ Not affiliated with or endorsed by ATK. Use at your own risk.
 
 ## Install and run
 
-Web app: open `atk/web/index.html` through any local web server, or run the bundled one:
+Web app: open https://atuuuuuuu.github.io/atk-software-opensource/ in Chrome or Edge ([demo](https://atuuuuuuu.github.io/atk-software-opensource/?demo)). To run it locally, serve `atk/web/` with any web server, or run the bundled one:
 
 ```sh
 python3 -m venv .venv
@@ -34,10 +34,13 @@ python3 -m venv .venv
 
 Click Connect and pick the ATK dongle. WebHID needs Chrome or Edge and a secure page (`https://` or `127.0.0.1`). Add `?demo` to the URL to try a simulated F1 Ultimate without a mouse.
 
-Mac app (macOS 14 or later, Xcode command line tools):
+Mac app (macOS 14 or later, Apple silicon and Intel): download `ATK.dmg` from the [latest release](https://github.com/atuuuuuuu/atk-software-opensource/releases/latest) and drag ATK to Applications. The app is not notarized, so macOS blocks the first launch: open System Settings > Privacy & Security and click Open Anyway, or run `xattr -dr com.apple.quarantine /Applications/ATK.app`.
+
+To build it yourself (Xcode command line tools):
 
 ```sh
 mac/build-app.sh          # builds mac/build/ATK.app
+mac/package.sh            # builds mac/build/ATK.dmg
 open mac/build/ATK.app --args --demo   # --demo for the simulated mouse
 ```
 
