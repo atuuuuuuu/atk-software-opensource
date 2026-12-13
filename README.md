@@ -1,13 +1,22 @@
 # atk-software-opensource
 
-An open source app for ATK mice on the ATK 8K wireless dongle (USB `373b:1031`). It runs locally in your browser, talks to the dongle over HID and needs no account or cloud service.
+Open source apps for ATK mice on the ATK 8K wireless dongle (USB `373b:1031`). No account or cloud service.
+
+There are three ways to use it, all built on the same rules and the same device table (`atk/web/atk.json`):
+
+- **Web app**: runs in Chrome or Edge and talks to the dongle directly over WebHID. Nothing to install.
+- **Mac app**: native SwiftUI app with a main window and a menu bar icon for quick DPI and polling rate switching.
+- **Python library and CLI**: for scripts and the terminal.
 
 Not affiliated with or endorsed by ATK. Use at your own risk.
 
 ## What it does
 
-- Edit DPI stages: 1 to 8 stages, separate X and Y values, active stage, indicator LED color per stage
+- Edit DPI stages: 1 to 8 stages, separate X and Y values, active stage, indicator LED color per stage (on mice that have the LED)
 - Set the polling rate from 125 to 8000 Hz
+- Sensor and button settings: lift-off distance, button debounce, motion sync, angle snapping, ripple control and competitive sensor mode. These are decoded from ATK HUB but not yet tested on hardware.
+- The real product photo for the ATK F1 Ultimate and F1 Ultra, loaded from ATK's website (not bundled here). Other models get a drawing.
+- Light and dark mode
 - Show the model, sensor, firmware and battery level
 - Mouse viewer: a live diagram that lights up each button, spins the wheel and traces movement
 - Test bench: measured polling rate, clicks per second with a switch chatter check, true DPI measurement with raw pointer lock, a sketch pad for jitter and angle snapping
@@ -15,10 +24,21 @@ Not affiliated with or endorsed by ATK. Use at your own risk.
 
 ## Install and run
 
+Web app: open `atk/web/index.html` through any local web server, or run the bundled one:
+
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -e .
-.venv/bin/atk ui          # opens http://127.0.0.1:8765
+.venv/bin/atk ui          # serves the web app on http://127.0.0.1:8765
+```
+
+Click Connect and pick the ATK dongle. WebHID needs Chrome or Edge and a secure page (`https://` or `127.0.0.1`). Add `?demo` to the URL to try a simulated F1 Ultimate without a mouse.
+
+Mac app (macOS 14 or later, Xcode command line tools):
+
+```sh
+mac/build-app.sh          # builds mac/build/ATK.app
+open mac/build/ATK.app --args --demo   # --demo for the simulated mouse
 ```
 
 Command line:
@@ -26,6 +46,7 @@ Command line:
 ```sh
 atk                                  # show settings
 atk set --rate 4000 --dpi 400 800 1600x1200 --stage 2
+atk set --extra motion_sync=0 --extra debounce=8
 atk backup settings.json
 atk restore settings.json
 ```
@@ -35,15 +56,16 @@ atk restore settings.json
 The app is built so it cannot brick the mouse:
 
 - It only sends seven commands: status, battery, read EEPROM, write EEPROM, model ID, firmware version and dongle version. Pairing, factory reset and firmware update commands are never sent.
-- It only writes three EEPROM ranges: polling rate and stage count (`0x00`-`0x05`), DPI stages (`0x0C`-`0x2B`) and DPI colors (`0x2C`-`0x4B`). `atk/protocol.py` enforces this for every packet.
+- It only writes these EEPROM ranges: polling rate and stage count (`0x00`-`0x05`), DPI stages (`0x0C`-`0x2B`), DPI colors (`0x2C`-`0x4B`) and the six sensor and button settings (two bytes each, listed under `extras` in `atk/web/atk.json`). Python, the web app and the Mac app each enforce this for every packet. Key mapping and macros are never written.
 - Every value is validated before anything is written, and every written packet is read back and compared.
 - Only bytes that change are written.
-- Before its first change in each session it saves a backup to `~/.atk-mouse/backups/`.
-- Models whose DPI encoding has not been tested on real hardware are read-only. Pass `--allow-untested` to change that.
+- Before its first change in each session it saves a backup (the CLI to `~/.atk-mouse/backups/`, the web app to browser storage, the Mac app to its preferences).
+- Models whose DPI encoding has not been tested on real hardware are read-only.
+- Before every write the model ID is read again, so a newly paired mouse is never written with another model's encoding.
 
 ## Supported mice
 
-The dongle reports the paired mouse's CID and MID. `atk/devices.py` maps 165 CID/MID pairs to a model and sensor. The table comes from ATK's web driver. Each sensor family stores DPI differently (`atk/dpi.py`):
+The dongle reports the paired mouse's CID and MID. `atk/web/atk.json` maps 165 CID/MID pairs to a model and sensor. The table comes from ATK's web driver. Each sensor family stores DPI differently (`atk/dpi.py`, `atk/web/core.js`, `mac/Sources/ATKCore/DPI.swift`):
 
 | Sensor | DPI range | Tested on hardware |
 |---|---|---|
@@ -72,18 +94,22 @@ with Mouse.open() as m:
 
 `apply` changes any subset of settings in one validated, verified write. It raises `MouseError` on bad input and `Asleep` when the mouse is asleep.
 
-HTTP (the web app uses this; it only listens on 127.0.0.1):
+JavaScript (`atk/web/mouse.js`, used by the web app):
 
-| Method | Path | Body or query | Returns |
-|---|---|---|---|
-| GET | `/api/status` | | device info, awake, battery, settings |
-| PUT | `/api/settings` | `{polling_rate?, stages?, active_stage?, colors?}` | new settings |
-| GET | `/api/snap` | `?dpi=12345` | `{"dpi": 12350}` |
-| GET | `/api/backup` | | backup JSON |
-| POST | `/api/restore` | a backup | new settings |
-| GET | `/api/log` | | recent HID packets |
+```js
+const mouse = new Mouse(spec, await WebHidTransport.request(spec));
+await mouse.getInfo();
+await mouse.apply({ pollingRate: 2000, stages: [[400, 400], [800, 800]], activeStage: 1, extras: { motion_sync: 0 } });
+```
 
-Requests that change settings need the header `X-ATK: 1` and a JSON body. Errors come back as `{"error": "..."}` with status 400 (bad input), 409 (mouse asleep) or 503 (no dongle).
+Swift (`ATKCore`):
+
+```swift
+let mouse = Mouse(transport: try HIDTransport.find())
+var s = try await mouse.settings()
+s.pollingRate = 2000
+try await mouse.apply(s, extras: ["motion_sync": 0])
+```
 
 ## Protocol
 
@@ -93,9 +119,13 @@ HID report `0x08`, 16 bytes: `cmd, 0, addr_hi, addr_lo, length, data[10], checks
 
 ```sh
 .venv/bin/pip install -e '.[test]'
-.venv/bin/pytest
+.venv/bin/pytest            # Python
+node --test tests/js/       # web app
+cd mac && swift test        # Mac app
 ```
 
-The tests run against a fake dongle (`tests/fake.py`) seeded with an EEPROM dump from a real ATK F1 Ultimate.
+All three run against a fake dongle seeded with an EEPROM dump from a real ATK F1 Ultimate, and share the DPI test vectors in `atk/web/atk.json`. After changing `atk/web/atk.json`, run `mac/sync-spec.sh`; a Swift test fails if the copies differ.
+
+The product photos belong to ATK and are loaded from their CDN at runtime.
 
 There are a couple of hidden extras in the web app. Read `app.js` if you want spoilers.

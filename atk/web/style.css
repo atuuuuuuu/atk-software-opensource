@@ -53,7 +53,7 @@ button, input, select { font: inherit; color: inherit; }
 .cell { width: 34px; height: 14px; border: 2px solid var(--ink); border-radius: 4px; padding: 1px; }
 .cell span { display: block; height: 100%; background: var(--live); border-radius: 1px; }
 .state { font-size: 0.875rem; padding: 4px 12px; border-radius: 99px; background: var(--panel-2); }
-.state.awake { background: var(--live); color: var(--accent-ink); }
+.state.awake { background: var(--live); color: #062a20; }
 .state.asleep { background: #e8c547; color: #18202c; }
 .notice { margin: 16px 0 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); }
 .notice.error { border-color: var(--warn); color: var(--warn); }

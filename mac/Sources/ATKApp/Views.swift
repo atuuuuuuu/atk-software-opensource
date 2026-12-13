@@ -291,6 +291,7 @@ struct StageRow: View {
                     get: { log(Double(stage[0])) },
                     set: { store.setLinkedDPI(index, Int(exp($0)), axis: isSplit ? 0 : nil) }
                 ), in: log(Double(max(info.minDPI, 1)))...log(Double(max(info.maxDPI, 2))))
+                .labelsHidden()
                 .accessibilityLabel("Stage \(index + 1) DPI")
             }
             .padding(.vertical, 2)
@@ -306,6 +307,7 @@ struct StageRow: View {
         }), format: .number.grouping(.never))
         .font(.title3.monospacedDigit().weight(.semibold))
         .textFieldStyle(.plain)
+        .labelsHidden()
         .frame(width: 70)
     }
 
